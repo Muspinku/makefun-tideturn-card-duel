@@ -1,0 +1,110 @@
+// Opponent brain and the player policies used by the balance simulation.
+// The captain scores every legal card+slot pair: damage through guard,
+// guard value, tide arrow, suit affinity, suit cycle and combo potential.
+import { CARD_BY_UID, suitBeats } from './cards.js';
+import {
+  effectiveAttack, effectiveGuard, findCombos, legalPlays, playCard,
+  slotSuit, useCaptainAbility,
+} from './engine.js';
+
+export function scorePlay(state, sideName, play) {
+  const card = CARD_BY_UID[play.uid];
+  const foeName = sideName === 'player' ? 'enemy' : 'player';
+  const foeUid = state.table[play.slot][foeName];
+  const atk = effectiveAttack(state, sideName, play.uid, play.slot);
+  const foeGuard = foeUid ? effectiveGuard(state, foeName, foeUid) : 0;
+  let score = Math.max(0, atk - foeGuard) * 3;
+  score += effectiveGuard(state, sideName, play.uid) * 1.1;
+  score += atk * 0.6;
+  if (play.slot === state.tideDir) score += 4;
+  if (slotSuit(play.slot, state.tideDir) === card.suit) score += 3;
+  if (foeUid && suitBeats(card.suit, CARD_BY_UID[foeUid].suit)) score += 3;
+  if (card.ability === 'burn' || card.ability === 'poison') score += 3;
+  if (card.ability === 'frost' || card.ability === 'pierce') score += 2.5;
+  if (card.ability === 'aegis' && state[sideName].shield < 4) score += 2;
+  if (card.ability === 'mend' && state[sideName].hull < 18) score += 3;
+  if (card.ability === 'shatter' && state[foeName].shield >= 3) score += 3;
+  score -= card.cost * 1.4;
+  const placed = state.table
+    .map((cell, slot) => (cell[sideName] ? { slot, card: CARD_BY_UID[cell[sideName]] } : null))
+    .filter(Boolean);
+  for (const other of placed) {
+    if (other.card.suit === card.suit) score += 2.2;
+    if (Math.abs(other.card.rank - card.rank) === 1) score += 1.4;
+    if (Math.abs(other.slot - play.slot) === 2 && other.card.rank === card.rank) score += 7;
+  }
+  if (state[foeName].hull <= Math.max(0, atk - foeGuard)) score += 40;
+  return score;
+}
+
+export function bestPlay(state, sideName, rng, aggression = 0.5) {
+  const plays = legalPlays(state, sideName);
+  if (plays.length === 0) return null;
+  let best = null;
+  let bestScore = -Infinity;
+  for (const play of plays) {
+    const noise = (rng() - 0.5) * (2.4 - aggression * 1.2);
+    const score = scorePlay(state, sideName, play) + noise;
+    if (score > bestScore) { bestScore = score; best = play; }
+  }
+  return bestScore > 1.2 ? best : null;
+}
+
+// Play a whole enemy turn; returns the list of plays for animation.
+export function takeAiTurn(state, rng) {
+  const moves = [];
+  const captain = state.enemy.captain;
+  if (state.enemy.abilityCooldown === 0 &&
+      (state.round >= 2 || state.enemy.hull < 16) && rng() < 0.75) {
+    const events = useCaptainAbility(state, 'enemy');
+    if (events) moves.push({ type: 'captain' });
+  }
+  let safety = 0;
+  while (!state.winner && safety < 8) {
+    safety += 1;
+    const play = bestPlay(state, 'enemy', rng, captain.aggression);
+    if (!play) break;
+    const events = playCard(state, 'enemy', play.handIndex, play.slot);
+    if (!events) break;
+    moves.push({ type: 'card', uid: play.uid, slot: play.slot });
+  }
+  return moves;
+}
+
+// --- Player policies for simulation -------------------------------------
+export function greedyDraftPick(state) {
+  const [a, b] = state.draftPair.map((uid) => CARD_BY_UID[uid]);
+  if (!b) return 0;
+  const value = (c) => c.attack * 2 + c.guard - c.cost * 1.5 +
+    (c.ability === 'burn' || c.ability === 'poison' ? 2 : 0);
+  return value(a) >= value(b) ? 0 : 1;
+}
+
+export function greedyPlayerTurn(state, rng) {
+  if (state.player.abilityCooldown === 0 && state.round >= 2) {
+    useCaptainAbility(state, 'player');
+  }
+  let safety = 0;
+  while (!state.winner && safety < 8) {
+    safety += 1;
+    const play = bestPlay(state, 'player', rng, 0.62);
+    if (!play) break;
+    if (!playCard(state, 'player', play.handIndex, play.slot)) break;
+  }
+}
+
+export function randomLegalTurn(state, rng) {
+  let safety = 0;
+  while (!state.winner && safety < 8) {
+    safety += 1;
+    const plays = legalPlays(state, 'player');
+    if (plays.length === 0 || rng() < 0.25) break;
+    const play = plays[Math.floor(rng() * plays.length)];
+    if (!playCard(state, 'player', play.handIndex, play.slot)) break;
+  }
+}
+
+export function comboPreview(state, sideName) {
+  return findCombos(state, sideName)
+    .map((c) => `${c.label} +${c.damage}`).join(' · ');
+}
