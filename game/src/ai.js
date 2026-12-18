@@ -1,10 +1,12 @@
 // Opponent brain and the player policies used by the balance simulation.
 // The captain scores every legal card+slot pair: damage through guard,
-// guard value, tide arrow, suit affinity, suit cycle and combo potential.
+// guard value, tide arrow, suit affinity, suit cycle and combo
+// potential — priced at the card's true cost, ghost tax included, so a
+// taxed card must earn its extra energy or stay in the haunted hand.
 import { CARD_BY_UID, suitBeats } from './cards.js';
 import {
-  ASH_IGNITE, effectiveAttack, effectiveGuard, findCombos, legalPlays,
-  playCard, slotSuit, useCaptainAbility,
+  ASH_IGNITE, cardCost, effectiveAttack, effectiveGuard, findCombos,
+  ghostTaxFor, legalPlays, playCard, slotSuit, useCaptainAbility,
 } from './engine.js';
 
 export function scorePlay(state, sideName, play) {
@@ -28,7 +30,12 @@ export function scorePlay(state, sideName, play) {
   if (card.ability === 'aegis' && state[sideName].shield < 4) score += 2;
   if (card.ability === 'mend' && state[sideName].hull < 18) score += 3;
   if (card.ability === 'shatter' && state[foeName].shield >= 3) score += 3;
-  score -= card.cost * 1.4;
+  // True price, not printed price: weather discounts and the ghost tax
+  // both count. A taxed foe card carries an extra penalty beyond its
+  // energy, because paying the ghost also spends the energy a second
+  // card needed — the captain would rather play around the haunting.
+  score -= cardCost(state, sideName, card) * 1.4;
+  if (ghostTaxFor(state, sideName, card) > 0) score -= 1.6;
   const placed = state.table
     .map((cell, slot) => (cell[sideName] ? { slot, card: CARD_BY_UID[cell[sideName]] } : null))
     .filter(Boolean);
@@ -79,13 +86,27 @@ export function takeAiTurn(state, rng) {
 export function greedyDraftPick(state) {
   const [a, b] = state.draftPair.map((uid) => CARD_BY_UID[uid]);
   if (!b) return 0;
+  // The ghost this draft raises taxes the pair's rank whichever twin
+  // burns, so its bite is read off the foe's open hand once: taxed
+  // cards, weighted by strength and by whether the tax prices them out
+  // of the foe's current energy entirely. A heavy haunting means the
+  // foe plays a weaker round, so tempo — keeping the cheaper twin and
+  // striking while the ghost holds — is worth more than raw stats.
+  const foeTaxed = state.enemy.hand
+    .map((uid) => CARD_BY_UID[uid])
+    .filter((card) => card.rank === a.rank);
+  const haunting = foeTaxed.reduce((sum, card) => sum + 1 +
+    card.attack * 0.22 +
+    (card.cost + 1 > state.enemy.energy ? 1.3 : 0), 0);
+  const tempo = Math.min(3, haunting * 0.55);
   // Draft value reads the ash chain both ways: keeping a suit you have
   // ash banked for sets up an ignite; burning a suit one ash short of
   // igniting arms the next copy — at the price of foe shield.
   const value = (kept, burned) => kept.attack * 2 + kept.guard - kept.cost * 1.5 +
     (kept.ability === 'burn' || kept.ability === 'poison' ? 2 : 0) +
     Math.min(state.ash[kept.suit], ASH_IGNITE) * 0.9 +
-    (state.ash[burned.suit] === ASH_IGNITE - 1 ? 1.1 : 0);
+    (state.ash[burned.suit] === ASH_IGNITE - 1 ? 1.1 : 0) -
+    kept.cost * tempo * 0.34;
   return value(a, b) >= value(b, a) ? 0 : 1;
 }
 

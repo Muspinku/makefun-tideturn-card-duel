@@ -1,19 +1,22 @@
-// TIDETURN rendering v2: illustrated cards and captains, the twin-burn
-// hero moment over a live table, ash counters on every compass slot.
-// Every number shown is live state; scope numbers appear once per screen.
+// TIDETURN rendering v3: illustrated cards and captains, the twin-burn
+// hero moment over a live table, ash counters on every compass slot,
+// and the GHOST TWIN haunting the foe's open hand — taxed cards carry
+// a GHOST +1 badge and their true, taxed cost. Every number shown is
+// live state; scope numbers appear once per screen.
 import { CARD_BY_UID, SUITS, SUIT_BY_ID } from './cards.js';
 import { RELICS, WEATHERS } from './captains.js';
 import { chartProgress, chartWindow, filterHarbors, harborByIndex, isUnlocked } from './harbors.js';
 import {
-  ASH_ATTACK, ASH_CAP, ASH_IGNITE, SLOT_GLYPHS, SLOT_NAMES, cardCost,
-  effectiveAttack, effectiveGuard, findCombos, slotSuit,
+  ASH_ATTACK, ASH_CAP, ASH_IGNITE, GHOST_TAX, SLOT_GLYPHS, SLOT_NAMES,
+  cardCost, effectiveAttack, effectiveGuard, findCombos, ghostTaxFor,
+  ghostTaxedUids, slotSuit,
 } from './engine.js';
 import { comboPreview } from './ai.js';
 import { captainArtSvg, cardArtSvg, compassDiscSvg, harborSceneSvg, relicArtSvg } from './art.js';
 
-export const GAME_TITLE = 'TIDETURN — Keep one twin, burn the other: its ash feeds ' +
-  'the turning table and arms your enemy · 288 Cards, 36 Captains, 4,096 Harbors';
-export const GAME_HOOK = 'Keep one twin, burn the other — its ash feeds the turning table and arms your enemy';
+export const GAME_TITLE = 'TIDETURN v3 — Burn one twin: its ghost taxes the enemy ' +
+  'hand you can see, its ash ignites the turning table · 288 Cards, 36 Captains, 4,096 Harbors';
+export const GAME_HOOK = 'Burn one twin — its ghost taxes the foe\'s open hand, its ash ignites the table';
 
 export function escapeHtml(text) {
   return String(text).replace(/[&<>"]/g, (ch) => ({
@@ -39,14 +42,17 @@ export function cardHtml(uid, options = {}) {
   if (options.fresh) classes.push('fresh');
   if (options.burning) classes.push('burning');
   if (options.keeping) classes.push('keeping');
+  if (options.ghostTax) classes.push('ghost-taxed');
   const action = options.action
     ? `data-action="${options.action}" data-index="${options.index ?? ''}"` : '';
   const ribbon = options.ribbon
     ? `<span class="card-ribbon ${options.burning ? 'ribbon-burn' : 'ribbon-keep'}">${options.ribbon}</span>` : '';
+  const ghostBadge = options.ghostTax
+    ? `<span class="ghost-badge">☠ GHOST +${GHOST_TAX}◆</span>` : '';
   return `<button type="button" class="${classes.join(' ')}" ${action}
-    style="--suit:${suit.color};--deep:${suit.deep}" title="${escapeHtml(card.name)} — ${escapeHtml(card.abilityText)}">
-    ${ribbon}
-    <span class="card-top"><span class="cost-gem" title="energy cost">${cost}</span>
+    style="--suit:${suit.color};--deep:${suit.deep}" title="${escapeHtml(card.name)} — ${escapeHtml(card.abilityText)}${options.ghostTax ? ` · GHOST TAX +${GHOST_TAX} energy` : ''}">
+    ${ribbon}${ghostBadge}
+    <span class="card-top"><span class="cost-gem ${options.ghostTax ? 'taxed' : ''}" title="energy cost${options.ghostTax ? ' (ghost tax included)' : ''}">${cost}</span>
       <span class="card-name">${escapeHtml(card.shortName)}</span>
       <span class="card-rank">${card.rank}<small>${suit.glyph}</small></span></span>
     <span class="card-frame">${cardArtSvg(card)}
@@ -120,8 +126,29 @@ function ashPips(state, suitId) {
     `<i class="${p < state.ash[suitId] ? 'lit' : ''}"></i>`).join('');
 }
 
+// The ghost, always visible while it haunts: which burned twin it is,
+// which rank it taxes, and how many foe cards carry the tax right now.
+export function ghostPanelHtml(state) {
+  if (!state.ghost) {
+    return `<div class="ghost-box dormant">☠ <b>GHOST TWIN</b> — burn a twin
+      and its ghost taxes the foe's open hand.</div>`;
+  }
+  const ghostCard = CARD_BY_UID[state.ghost.uid];
+  const suit = SUIT_BY_ID[state.ghost.suit];
+  const taxed = ghostTaxedUids(state).length;
+  return `<div class="ghost-box">
+    <div class="ghost-head">☠ GHOST TWIN <b>rank ${state.ghost.rank}</b>
+      <span style="color:${suit.color}">${suit.glyph} ${suit.name}</span></div>
+    <p>the burned <b>${escapeHtml(ghostCard.rankName)}</b> haunts the foe's
+      open hand: every rank-${state.ghost.rank} card costs
+      <b class="ghost-tax-text">+${GHOST_TAX}◆</b>${
+        taxed ? ` — <b>${taxed} taxed now</b>` : ' — none held yet'}.
+      Tax collected so far: <b>${state.ghostTaxPaid}◆</b>.</p>
+  </div>`;
+}
+
 // The ash chain, always visible: counters per suit, what ignites them,
-// and the price already paid into the burn pile.
+// the ghost the last burn raised, and the burn pile already paid.
 export function ashPanelHtml(state) {
   const burned = state.burnedCard ? CARD_BY_UID[state.burnedCard] : null;
   const rows = SUITS.map((suit) => {
@@ -134,9 +161,11 @@ export function ashPanelHtml(state) {
     </div>`;
   }).join('');
   return `<section class="ash-panel">
-    <h3>✦ ASH ON THE TURNING TABLE</h3>
+    <h3>✦ ASH + GHOST ON THE TURNING TABLE</h3>
+    ${ghostPanelHtml(state)}
     ${rows}
-    <p class="ash-chain"><b>Burn a twin</b> → its suit banks ash, foe +1⛨.
+    <p class="ash-chain"><b>Burn a twin</b> → its suit banks ash, foe +1⛨,
+      and its <b>ghost taxes</b> foe cards of its rank +${GHOST_TAX}◆.
       Bank <b>${ASH_IGNITE} ash</b>, play that suit on its rotating slot →
       <b>ignite +${ASH_ATTACK}⚔</b>, captain recharges sooner.
       <b>Twin mirror</b> shatters the shield your burns fed.</p>
@@ -215,11 +244,16 @@ export function handHtml(state, sideName, ui) {
       selected: sideName === 'player' && ui.selectedHand === index,
       disabled: sideName === 'player' && cost > side.energy,
       fresh: ui.freshUid === uid && sideName === 'player',
+      ghostTax: ghostTaxFor(state, sideName, card) > 0,
     });
   }).join('');
+  const taxed = sideName === 'enemy' ? ghostTaxedUids(state).length : 0;
   const label = sideName === 'player'
     ? '◆ YOUR HAND — click a card, then a compass slot'
-    : `◇ ${escapeHtml(state.enemy.captain.name.toUpperCase())}'S OPEN HAND — read it, counter it`;
+    : `◇ ${escapeHtml(state.enemy.captain.name.toUpperCase())}'S OPEN HAND — counter it` +
+      (state.ghost
+        ? ` · <b class="ghost-label">☠ GHOST rank ${state.ghost.rank}: +${GHOST_TAX}◆ tax${taxed ? ` (${taxed} hit)` : ''}</b>`
+        : '');
   return `<section class="hand-row ${sideName}">
     <div class="hand-label">${label}<span>${side.hand.length} cards · ◆ ${side.energy} energy</span></div>
     <div class="hand-cards">${cards || '<p class="empty-hand">hand empty</p>'}</div>
@@ -234,16 +268,22 @@ export function draftHtml(state) {
   const twin = (uid, index) => {
     const other = CARD_BY_UID[state.draftPair[1 - index]];
     const suit = SUIT_BY_ID[other.suit];
+    // Both twins share a rank, so either burn raises the same ghost;
+    // the open foe hand shows right now how hard that ghost will bite.
+    const taxedNow = state.enemy.hand
+      .filter((foeUid) => CARD_BY_UID[foeUid].rank === other.rank).length;
     return `<div class="draft-choice">
       ${cardHtml(uid, { size: 'draft', action: 'draft', index, ribbon: 'KEEP THIS TWIN' })}
       <p class="draft-price">the <b style="color:${suit.color}">${suit.glyph} ${suit.name}</b> twin
         <b class="burn-text">burns forever</b> → foe +1⛨, banks
-        <b style="color:${suit.color}">${suit.name} ash</b></p>
+        <b style="color:${suit.color}">${suit.name} ash</b>, and its
+        <b class="ghost-label">☠ ghost taxes foe rank-${other.rank} cards
+        +${GHOST_TAX}◆</b>${taxedNow ? ` (<b>${taxedNow} in the open hand now</b>)` : ' (none held yet)'}</p>
     </div>`;
   };
   return `<section class="draft-panel" aria-label="Twin draft">
     <div class="draft-disc">${compassDiscSvg(state)}</div>
-    <h3>⟳ TWIN DRAFT — same rank, opposite suits. <b>Keep one twin; burn the other.</b></h3>
+    <h3>⟳ TWIN DRAFT — <b>keep one twin; burn the other, its ghost haunts the open hand.</b></h3>
     <div class="draft-cards">
       ${twin(a, 0)}
       <div class="draft-vs"><span>OR</span><b>🔥</b><small>keys ← →</small></div>
@@ -253,13 +293,15 @@ export function draftHtml(state) {
 }
 
 // The burn moment: frozen over the live table for a breath after every
-// draft pick — kept twin glowing, burned twin in flames, price labelled.
+// draft pick — kept twin glowing, burned twin in flames, price and the
+// ghost it just raised labelled in type big enough to read at a glance.
 export function burnMomentHtml(ui) {
   const moment = ui.burnMoment;
   if (!moment) return '';
   const state = ui.battle;
   const burned = CARD_BY_UID[moment.burned];
   const suit = SUIT_BY_ID[burned.suit];
+  const taxedNow = ghostTaxedUids(state).length;
   return `<section class="burn-moment" aria-label="Twin burned">
     <div class="burn-twins">
       <div class="burn-choice">
@@ -270,7 +312,9 @@ export function burnMomentHtml(ui) {
         ${cardHtml(moment.burned, { size: 'burn', burning: true, ribbon: '🔥 BURNED FOREVER' })}
       </div>
     </div>
-    <p class="burn-caption">Its ash banks on the table
+    <p class="burn-caption"><span class="burn-ghost-line">☠ GHOST TWIN rank ${burned.rank}:
+      foe rank-${burned.rank} cards <b>+${GHOST_TAX}◆</b>${taxedNow ? ` — ${taxedNow} taxed in the open hand` : ''}</span>
+      Its ash banks on the table
       (<b style="color:${suit.color}">${suit.glyph} ${suit.name} ash ${state.ash[burned.suit]}/${ASH_IGNITE} to ignite</b>)
       — foe <b>+1⛨ shield</b>, gone for good.</p>
   </section>`;
@@ -377,7 +421,7 @@ export function battleHtml(ui) {
 
 function phaseText(state, ui) {
   if (ui.animating) return '◇ Enemy captain is playing… read the open hand.';
-  if (state.phase === 'draft') return '⟳ Twin draft: keep one mirror, burn the other — ash for you, shield for the foe.';
+  if (state.phase === 'draft') return '⟳ Twin draft: keep one, burn the other — ash + ghost tax, foe +1⛨.';
   if (state.phase === 'ended') return state.winner === 'player' ? '🏆 Harbor won!' : '☠ Harbor lost.';
   if (ui.selectedHand !== null) {
     const card = CARD_BY_UID[state.player.hand[ui.selectedHand]];
@@ -460,9 +504,9 @@ export function titleHtml(ui) {
           <div><b>72</b><span>relics</span></div>
         </div>
         <ol class="hero-steps">
-          <li><b>1 · Keep one, burn one</b> — twin mirrors, opposite suits; the burned twin banks ash and shields your foe.</li>
+          <li><b>1 · Keep one, burn one</b> — twin mirrors, opposite suits; the burned twin banks ash, shields your foe, and its <b>☠ ghost taxes</b> foe cards of its rank +1◆.</li>
           <li><b>2 · Play the turning table</b> — N/E/S/W slots rotate each round; ignite banked ash on its slot.</li>
-          <li><b>3 · Read the open hand</b> — every foe card face-up; counter it, combo it, sink the hull.</li>
+          <li><b>3 · Read the open hand</b> — every foe card face-up, ghost-taxed ones badged; counter it, combo it, sink the hull.</li>
         </ol>
         <div class="hero-cards">${sample.map((uid) => cardHtml(uid, { size: 'hero' })).join('')}</div>
       </section>
@@ -479,8 +523,11 @@ export function titleHtml(ui) {
         ${harborDetailHtml(ui)}
         ${relicsHtml(ui)}
         <section class="ash-explainer">
-          <h3>✦ THE ASH CHAIN</h3>
+          <h3>✦ THE ASH + GHOST CHAIN</h3>
           <p><b>Burn</b> a twin → ash of its suit banks on the table, foe +1⛨.</p>
+          <p><b>☠ Ghost</b> — the burned twin haunts the foe's open hand:
+            every foe card of its rank costs <b>+${GHOST_TAX}◆</b> until the
+            next twin burns and a new ghost takes its place.</p>
           <p><b>Turn</b> — each suit's ash slot rotates with the compass.</p>
           <p><b>Ignite</b> ${ASH_IGNITE} banked ash by playing that suit home:
             +${ASH_ATTACK}⚔ and your captain recharges sooner.
@@ -503,13 +550,16 @@ export function endHtml(ui, won) {
           <small>${escapeHtml(r.effectName)}</small></button>`).join('')}
       </div>
       <p class="end-ash-line">🔥 <b>${summary.twinsBurned} twins burned</b> for good · ash ignited
-        <b>${summary.ashSpent}×</b> · ash left ${SUITS.map((suit) =>
+        <b>${summary.ashSpent}×</b> · ☠ <b>${summary.ghostsRaised} ghost twins</b> haunted,
+        foe paid <b>+${summary.ghostTaxPaid}◆</b> ghost tax · ash left ${SUITS.map((suit) =>
           `<span style="color:${suit.color}">${suit.glyph} ${suit.name} ${state.ash[suit.id]}</span>`).join(' · ')}</p></section>`
     : `<section class="end-ash">
         <h3>✦ THE PRICE OF THE TWINS</h3>
         <p>🔥 <b>${summary.twinsBurned} twins burned</b> for good · ash ignited
-          <b>${summary.ashSpent}×</b> · the burn pile never reshuffles.
-          ${won ? 'The table turned your way.' : 'Bank ash earlier, ignite on the tide slot, and mirror-shatter the shield your burns feed.'}</p>
+          <b>${summary.ashSpent}×</b> · ☠ <b>${summary.ghostsRaised} ghost twins</b>
+          haunted the open hand, foe paid <b>+${summary.ghostTaxPaid}◆</b> ghost tax ·
+          the burn pile never reshuffles.
+          ${won ? 'The table turned your way.' : 'Bank ash earlier, ignite on the tide slot, let the ghost tax the foe\'s best rank, and mirror-shatter the shield your burns feed.'}</p>
         <div class="end-ash-rows">${SUITS.map((suit) =>
           `<span style="--suit:${suit.color}">${suit.glyph} ${suit.name}
             <span class="slot-ash">${ashPips(state, suit.id)}</span></span>`).join('')}</div>
@@ -567,7 +617,12 @@ export function helpHtml() {
           never reshuffled — and feeds the foe <b>+1⛨ shield</b>.</p>
           <p>Then play cards onto the compass table with your energy and END TURN.
           The enemy captain plays from an <b>open hand</b> you can read and counter.</p></div>
-        <div><h3>Ash and the turning table</h3>
+        <div><h3>Ghost, ash, turning table</h3>
+          <p>The burned twin's <b>☠ GHOST</b> haunts that open hand: every foe
+          card of the burned twin's rank costs <b>+${GHOST_TAX}◆ energy</b>
+          (badged <b>GHOST +${GHOST_TAX}◆</b>) until the next twin burns and a
+          new ghost replaces it. Read the foe hand at draft time to see how
+          hard the haunting bites this round.</p>
           <p>The burned twin banks <b>ash of its suit</b>. Each suit's ash slot
           rotates 90° a round with the table. Bank <b>${ASH_IGNITE} ash</b> and play
           that suit onto its slot to <b>ignite: +${ASH_ATTACK}⚔</b> and your captain

@@ -1,6 +1,7 @@
-// TIDETURN battle engine: twin draft, rotating compass table, suit cycle,
-// combos, status counters, captain abilities. Pure and deterministic so the
-// same code drives the browser game and the 1,000-game balance simulation.
+// TIDETURN battle engine v3: twin draft, GHOST TWIN tax on the foe's
+// open hand, rotating compass table, suit cycle, combos, status
+// counters, captain abilities. Pure and deterministic so the same code
+// drives the browser game and the 1,000-game balance simulation.
 import { CARD_BY_UID, EPITHETS, SUITS, buildDeck, suitBeats } from './cards.js';
 import { PLAYER_CAPTAIN, captainByIndex, relicBonus, weatherByIndex } from './captains.js';
 import { harborByIndex, mulberry32 } from './harbors.js';
@@ -14,6 +15,11 @@ export const ASH_CAP = 3;
 export const ASH_ATTACK = 2;
 export const ASH_IGNITE = 2; // ash of one suit needed to ignite
 export const MIRROR_SHIELD_BREAK = 2;
+// GHOST TWIN: the most recently burned twin haunts the foe's face-up
+// hand. Every enemy card sharing the ghost's rank costs GHOST_TAX extra
+// energy until the next burn replaces the ghost. Because the foe hand
+// is open, choosing which twin to burn is choosing which rank to tax.
+export const GHOST_TAX = 1;
 
 export function slotSuit(slot, tideDir) {
   return SUITS[(slot + tideDir) % 4].id;
@@ -47,6 +53,10 @@ export function createBattle(options = {}) {
     // onto its ash slot spends ASH_IGNITE (2) ash (see playCard).
     ash: { tide: 0, ember: 0, root: 0, gale: 0 },
     ashSpent: 0,
+    // The active ghost twin: { uid, rank, suit } of the last burned
+    // mirror, or null before the first draft. ghostsRaised counts every
+    // haunting; ghostTaxPaid totals extra energy the foe actually paid.
+    ghost: null, ghostsRaised: 0, ghostTaxPaid: 0,
     player: makeSide(PLAYER_CAPTAIN, playerHull, playerDeck),
     enemy: makeSide(enemyCaptain, harbor.enemyHull + enemyCaptain.hullBonus + 2, enemyDeck),
     draftPair: [], burnedCard: null, burnPile: [], log: [], logSeq: 0,
@@ -60,7 +70,8 @@ export function createBattle(options = {}) {
   addLog(state, `⚓ ${harbor.code} ${harbor.name} — ${enemyCaptain.fullName} ` +
     `(${enemyCaptain.sigil}) holds the table. Weather: ${weather.name}.`);
   addLog(state, `⟳ Twin draft: keep one mirror card, the other burns — ` +
-    `its ash arms the turning table, and ${enemyCaptain.name} gains +1 shield.`);
+    `its ash arms the turning table, its GHOST taxes the foe's open hand, ` +
+    `and ${enemyCaptain.name} gains +1 shield.`);
   return state;
 }
 
@@ -152,9 +163,29 @@ function peekDraw(state, sideName) {
   return side.deck.pop() ?? null;
 }
 
+// Extra energy the active ghost charges one card. Only the enemy pays:
+// the ghost is the player's burned twin, haunting the hand the player
+// can see. Rank match is the whole trigger — suit does not matter, so
+// either mirror of a pair taxes the same rank and the draft choice is
+// about which suit's ash to bank versus which card to keep, while the
+// tax itself lands on whatever the foe is holding at that rank.
+export function ghostTaxFor(state, sideName, card) {
+  if (sideName !== 'enemy' || !state.ghost) return 0;
+  return card.rank === state.ghost.rank ? GHOST_TAX : 0;
+}
+
+// Uids in the foe's open hand currently carrying the ghost tax.
+export function ghostTaxedUids(state) {
+  if (!state.ghost) return [];
+  return state.enemy.hand.filter(
+    (uid) => CARD_BY_UID[uid].rank === state.ghost.rank);
+}
+
 // Twin draft: keep one, the mirror burns and shields the enemy. The
 // burned twin goes to the burn pile and leaves the deck for good — it
 // never enters the discard, so a reshuffle can never draw it again.
+// Its ghost replaces any older ghost and starts taxing at once, in the
+// same round's enemy turn.
 export function chooseDraft(state, pickIndex) {
   if (state.phase !== 'draft' || state.winner) return null;
   const kept = state.draftPair[pickIndex];
@@ -168,10 +199,21 @@ export function chooseDraft(state, pickIndex) {
     state.burnPile.push(burned);
     // Ash chain step 1: the burned twin's suit leaves ash on the table.
     state.ash[burnedCard.suit] = Math.min(ASH_CAP, state.ash[burnedCard.suit] + 1);
+    // Ghost chain step 1: the burned twin haunts the foe's open hand.
+    // The newest ghost replaces the old one outright — only one rank is
+    // ever taxed, and it is taxed from this round's enemy turn onward.
+    state.ghost = { uid: burned, rank: burnedCard.rank, suit: burnedCard.suit };
+    state.ghostsRaised += 1;
+    const taxedNow = ghostTaxedUids(state).length;
     addLog(state, `🔥 Twin draft: kept ${CARD_BY_UID[kept].name}; mirror ` +
       `${burnedCard.name} BURNED forever → burn pile ${state.burnPile.length}, ` +
       `foe +1 shield (now ${state.enemy.shield}), and ${burnedCard.suit} ash ` +
       `rises to ${state.ash[burnedCard.suit]} on the turning table.`);
+    addLog(state, `☠ GHOST TWIN: the burned rank-${burnedCard.rank} twin ` +
+      `haunts ${state.enemy.captain.name}'s open hand — every foe ` +
+      `rank-${burnedCard.rank} card costs +${GHOST_TAX}◆ energy` +
+      `${taxedNow ? ` (${taxedNow} taxed right now)` : ' (none held yet)'}` +
+      ` until the next twin burns.`);
   }
   state.draftPair = [];
   state.phase = 'play';
@@ -187,7 +229,9 @@ export function cardCost(state, sideName, card) {
   let cost = card.cost;
   if (state.weather.name === 'Howling Crosswind' && card.suit === 'gale') cost -= 1;
   if (state.weather.name === 'Tailwind' && state[sideName].cardsPlayed === 0) cost -= 1;
-  return Math.max(0, cost);
+  // The ghost tax rides on top of weather discounts and is never
+  // discounted away: a taxed card always costs one more than it would.
+  return Math.max(0, cost) + ghostTaxFor(state, sideName, card);
 }
 
 export function legalPlays(state, sideName) {
@@ -216,6 +260,14 @@ export function playCard(state, sideName, handIndex, slot) {
   state.table[slot][sideName] = uid;
   side.cardsPlayed += 1;
   const events = [{ type: 'play', side: sideName, uid, slot }];
+  // Ghost chain step 2: a taxed foe card that still gets played pays
+  // the extra energy into the haunting — counted so the end screen and
+  // the log can show exactly what the ghost collected.
+  const taxPaid = ghostTaxFor(state, sideName, card);
+  if (taxPaid > 0) {
+    state.ghostTaxPaid += taxPaid;
+    events.push({ type: 'ghost-tax', side: sideName, uid, amount: taxPaid });
+  }
   // Ash chain step 2: the slot bearing your card's suit affinity is that
   // suit's ash slot, and it rotates with the table. Playing the suit onto
   // its own ash slot with ASH_IGNITE ash banked ignites it: the ash is
@@ -237,8 +289,9 @@ export function playCard(state, sideName, handIndex, slot) {
   const affinity = slotSuit(slot, state.tideDir) === card.suit;
   const tideSlot = slot === state.tideDir;
   addLog(state, `${sideName === 'player' ? '◆ You' : '◇ Foe'} play ${card.name} ` +
-    `[${card.cost}◆ ${card.attack}⚔ ${card.guard}⛨] to ${SLOT_NAMES[slot]}` +
-    `${tideSlot ? ' on the TIDE ARROW' : ''}${affinity ? ' · suit affinity!' : ''}.`);
+    `[${cost}◆ ${card.attack}⚔ ${card.guard}⛨] to ${SLOT_NAMES[slot]}` +
+    `${tideSlot ? ' on the TIDE ARROW' : ''}${affinity ? ' · suit affinity!' : ''}` +
+    `${taxPaid > 0 ? ` · ☠ GHOST TAX +${taxPaid}◆ paid (rank-${state.ghost.rank} haunting)` : ''}.`);
   void foe;
   checkWinner(state);
   return events;
@@ -557,6 +610,7 @@ export function battleSummary(state) {
     playerScore: state.player.score, enemyScore: state.enemy.score,
     combos: state.player.comboCount, bestCombo: state.comboBest,
     twinsBurned: state.burnPile.length, ashSpent: state.ashSpent,
+    ghostsRaised: state.ghostsRaised, ghostTaxPaid: state.ghostTaxPaid,
     damageDealt: state.player.damageDealt,
     cardsPlayed: state.player.cardsPlayed,
   };

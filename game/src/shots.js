@@ -1,7 +1,10 @@
 // Deterministic screenshot states. Each shot drives the real engine with
 // the real AI policies — same setup functions as live play, never mockups.
 //   ?shot=cover|title|win|loss&seed=N
-import { createBattle, chooseDraft, resolveRound, battleSummary, addLog, drawCards } from './engine.js';
+import {
+  createBattle, chooseDraft, resolveRound, battleSummary, addLog,
+  drawCards, ghostTaxedUids,
+} from './engine.js';
 import { greedyDraftPick, greedyPlayerTurn, takeAiTurn } from './ai.js';
 import { RELICS } from './captains.js';
 import { harborByIndex, mulberry32 } from './harbors.js';
@@ -28,7 +31,9 @@ function playRounds(state, rng, rounds, stopBeforeResolve = false) {
 // table: three full rounds of ash/status/combos behind it, then the
 // round-4 twin draft is picked through the real engine and both captains
 // play their turns, so the kept twin glows and the burned twin flames
-// above real cards on the compass, both hands full and readable.
+// above real cards on the compass, both hands full and readable. The
+// state search strongly prefers a ghost that is visibly biting: foe
+// cards still carrying the GHOST +1 badge in the open hand.
 export function coverBattle(seed) {
   let best = null;
   let bestScore = -Infinity;
@@ -52,9 +57,11 @@ export function coverBattle(seed) {
     const ashTotal = Object.values(state.ash).reduce((n, v) => n + v, 0);
     const status = state.player.burn + state.enemy.burn +
       state.player.poison + state.enemy.poison;
+    const taxedVisible = ghostTaxedUids(state).length;
     const score = tableCards * 14 + ashTotal * 9 + status * 3 +
       state.player.comboCount * 5 + (state.player.hull - state.enemy.hull) +
-      (state.table.some((c) => c.ashFed) ? 25 : 0);
+      (state.table.some((c) => c.ashFed) ? 25 : 0) +
+      taxedVisible * 34 + Math.min(state.ghostTaxPaid, 5) * 5;
     if (score > bestScore) {
       bestScore = score;
       best = { state, burnMoment: { kept: pair[pick], burned: pair[1 - pick] } };
