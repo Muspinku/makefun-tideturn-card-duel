@@ -1,6 +1,7 @@
 # TIDETURN — Rotating Twin-Table Card Duel · 4,096 Harbors, 288 Cards, 36 Captains
 
-[![make.fun bounty](https://make.fun/badge/best-card-game-20261218-0000/Muspinku/makefun-tideturn-card-duel/rank.svg)](https://make.fun/bounty/best-card-game-20261218-0000/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-card-game-20261218-0000)
+[![make.fun](https://make.fun/badge/best-card-game-20261218-0000.svg)](https://make.fun/bounty/best-card-game-20261218-0000?utm_source=github&utm_medium=readme&utm_campaign=best-card-game-20261218-0000)
+[![rank](https://make.fun/badge/best-card-game-20261218-0000/Muspinku/makefun-tideturn-card-duel/rank.svg)](https://make.fun/bounty/best-card-game-20261218-0000/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-card-game-20261218-0000)
 [![reward](https://make.fun/badge/best-card-game-20261218-0000/Muspinku/makefun-tideturn-card-duel/reward.svg)](https://make.fun/bounty/best-card-game-20261218-0000)
 
 A complete card duel on a **rotating twin table**, charted across
