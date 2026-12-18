@@ -1,8 +1,7 @@
 # TIDETURN — Rotating Twin-Table Card Duel · 4,096 Harbors, 288 Cards, 36 Captains
 
-[![make.fun bounty](https://make.fun/badge/best-card-game-20261218-0000.svg)](https://make.fun/bounty/best-card-game-20261218-0000)
-[![rank](https://make.fun/badge/Muspinku/makefun-tideturn-card-duel/rank.svg)](https://make.fun/bounty/best-card-game-20261218-0000/leaderboard)
-[![reward](https://make.fun/badge/Muspinku/makefun-tideturn-card-duel/reward.svg)](https://make.fun/bounty/best-card-game-20261218-0000/leaderboard)
+[![make.fun bounty](https://make.fun/badge/best-card-game-20261218-0000/Muspinku/makefun-tideturn-card-duel/rank.svg)](https://make.fun/bounty/best-card-game-20261218-0000/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-card-game-20261218-0000)
+[![reward](https://make.fun/badge/best-card-game-20261218-0000/Muspinku/makefun-tideturn-card-duel/reward.svg)](https://make.fun/bounty/best-card-game-20261218-0000)
 
 A complete card duel on a **rotating twin table**, charted across
 **4,096 harbors** (64×64), drafted from **288 unique cards**
@@ -15,9 +14,12 @@ abilities, and clearing a harbor unlocks its neighbours on the chart.
 
 ## How a duel plays
 
-1. **Twin draft** — every round you are offered two mirror cards. Keep
-   one; the other **burns** and feeds the enemy captain **+1 shield**.
-   Every hand has a price, and you can see it.
+1. **Twin draft** — every round you are offered a genuine mirror pair
+   from the catalogue: **same rank, opposite suits** (Tide↔Root,
+   Ember↔Gale). Keep one; the other **burns into the burn pile** —
+   permanently out of your deck, never reshuffled back — and feeds the
+   enemy captain **+1 shield**. Every hand has a price, and you can
+   see it: the burn-pile count and last burned twin sit on the table.
 2. **Rotating compass table** — play cards onto the N/E/S/W slots around
    the tide dial. Each round the table turns **90°**: suit affinities
    rotate with it, and the slot under the **tide arrow** grants +2 attack.
@@ -51,9 +53,9 @@ harbor-scaled foe. Win to clear the harbor, take gold, and claim 1 of
 `node tools/simulate.mjs` plays 1,000 complete battles per policy
 against the real captain AI across the whole 4,096-harbor chart:
 
-- greedy policy: **384/1000 wins (38.4%)**, average **5.90 rounds**,
+- greedy policy: **406/1000 wins (40.6%)**, average **5.90 rounds**,
   0 softlocks, 0 crashes
-- random-legal policy: **3/1000 wins (0.3%)**, average 5.46 rounds,
+- random-legal policy: **0/1000 wins (0.0%)**, average 5.50 rounds,
   0 softlocks, 0 crashes
 
 Skill decides duels: reading the open hand, the tide arrow and combo

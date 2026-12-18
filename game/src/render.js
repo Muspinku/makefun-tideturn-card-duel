@@ -3,7 +3,7 @@
 import { CARD_BY_UID, SUIT_BY_ID, cardArtSeed } from './cards.js';
 import { RELICS, WEATHERS } from './captains.js';
 import { chartProgress, chartWindow, filterHarbors, harborByIndex, isUnlocked } from './harbors.js';
-import { SLOT_GLYPHS, SLOT_NAMES, cardCost, effectiveAttack, effectiveGuard, slotSuit } from './engine.js';
+import { SLOT_GLYPHS, SLOT_NAMES, cardCost, effectiveAttack, effectiveGuard, findCombos, slotSuit } from './engine.js';
 import { comboPreview } from './ai.js';
 
 export const GAME_TITLE = 'TIDETURN — Rotating Twin-Table Card Duel · 4,096 Harbors, 288 Cards, 36 Captains';
@@ -115,10 +115,52 @@ export function tideDialHtml(state) {
       <span class="dial-s">S ♧</span><span class="dial-w">W ≫</span>
       <span class="dial-arrow">${arrow}</span>
     </div>
-    <div class="dial-label">TIDE → ${SLOT_NAMES[state.tideDir]}<br>
-      <b style="color:${suit.color}">${suit.glyph} ${suit.name} affinity +2 · arrow +2⚔</b><br>
-      </div>
+    <div class="dial-label">TIDE → <b>${SLOT_NAMES[state.tideDir]}</b> ·
+      <b style="color:${suit.color}">${suit.glyph} ${suit.name} +2⚔</b></div>
   </div>`;
+}
+
+// The four compass corners carry live state, never decoration: the last
+// burned twin and burn-pile count, the combo meter, both decks/discards,
+// and the active weather with its effect.
+export function cornerPanelsHtml(state) {
+  const burned = state.burnedCard ? CARD_BY_UID[state.burnedCard] : null;
+  const burnedSuit = burned ? SUIT_BY_ID[burned.suit] : null;
+  const combos = findCombos(state, 'player');
+  const comboDamage = combos.reduce((n, c) => n + c.damage, 0);
+  const meterPct = Math.min(100, Math.round((comboDamage / 15) * 100));
+  const w = state.weather;
+  const wSuit = SUIT_BY_ID[w.suit];
+  const nw = `<div class="corner corner-nw">
+    <h4>🔥 BURN PILE · ${state.burnPile.length} gone for good</h4>
+    ${burned
+      ? `<p>last twin burned: <b style="color:${burnedSuit.color}">${burned.rank}${burnedSuit.glyph}
+          ${escapeHtml(burned.name)}</b></p>
+         <p>mirror price paid: foe +1⛨ · never reshuffled back</p>`
+      : '<p>no twin burned yet — keep 1 mirror, burn the other</p>'}
+  </div>`;
+  const ne = `<div class="corner corner-ne">
+    <h4>✦ COMBO METER · ${comboDamage} dmg armed</h4>
+    <div class="combo-meter"><i style="width:${meterPct}%"></i></div>
+    <p>${combos.length
+      ? combos.map((c) => `<b>${escapeHtml(c.label)} +${c.damage}</b>`).join(' · ')
+      : 'pair +2 · triple +5 · sequence +4 · <b>twin mirror +6</b>'}
+      · ${state.player.comboCount} combos landed</p>
+  </div>`;
+  const sw = `<div class="corner corner-sw">
+    <h4>▦ DECKS &amp; DISCARD</h4>
+    <p><b>You</b> deck ${state.player.deck.length} · discard ${state.player.discard.length}
+      · hand ${state.player.hand.length} · burn pile ${state.burnPile.length}</p>
+    <p><b>Foe</b> deck ${state.enemy.deck.length} · discard ${state.enemy.discard.length}
+      · hand ${state.enemy.hand.length} · shield ⛨${state.enemy.shield}</p>
+  </div>`;
+  const se = `<div class="corner corner-se">
+    <h4>${w.icon} ${escapeHtml(w.name)} · weather ${w.index + 1}/24</h4>
+    <p style="color:${wSuit.color}"><b>${escapeHtml(w.text)}</b></p>
+    <p>⚓ ${state.harbor.code} ${escapeHtml(state.harbor.name)} · tier ${state.harbor.tier + 1}
+      · reward 🪙${state.harbor.rewardGold}${state.harbor.rewardRelic ? ' + relic' : ''}</p>
+  </div>`;
+  return { nw, ne, sw, se };
 }
 
 export function tableHtml(state, ui) {
@@ -139,8 +181,11 @@ export function tableHtml(state, ui) {
       </div>
     </div>`;
   });
+  const corners = cornerPanelsHtml(state);
   return `<section class="compass-table" aria-label="Rotating twin table">
-    ${cells[0]}${cells[3]}${tideDialHtml(state)}${cells[1]}${cells[2]}
+    ${corners.nw}${cells[0]}${corners.ne}
+    ${cells[3]}${tideDialHtml(state)}${cells[1]}
+    ${corners.sw}${cells[2]}${corners.se}
   </section>`;
 }
 
@@ -172,14 +217,15 @@ export function draftHtml(state) {
   if (state.phase !== 'draft' || state.draftPair.length === 0) return '';
   const [a, b] = state.draftPair;
   return `<section class="draft-panel" aria-label="Twin draft">
-    <h3>⟳ TWIN DRAFT — keep one mirror, the other <b class="burn-text">BURNS</b>
-      and feeds the foe <b>+1 ⛨ shield</b></h3>
+    <h3>⟳ TWIN DRAFT — same rank, opposite suits: keep one, the mirror
+      <b class="burn-text">BURNS</b> for good and feeds the foe <b>+1 ⛨ shield</b></h3>
     <div class="draft-cards">
       ${cardHtml(a, { size: 'draft', action: 'draft', index: 0 })}
       <div class="draft-vs">OR<br><span>🔥</span></div>
       ${b ? cardHtml(b, { size: 'draft', action: 'draft', index: 1 }) : ''}
     </div>
-    <p>Keys ← / → choose · the burned twin is the price of every hand.</p>
+    <p>Keys ← / → choose · burn pile ${state.burnPile.length} so far — burned twins
+      leave the deck permanently, never reshuffled. That is the price of every hand.</p>
   </section>`;
 }
 
@@ -248,9 +294,13 @@ export function topBarHtml(ui, state) {
 
 export function battleHtml(ui) {
   const state = ui.battle;
+  const coverTimer = Math.max(0, Math.ceil(ui.timer));
   const banner = ui.cover
     ? `<div class="cover-banner"><h2>TIDETURN</h2>
          <p>ROTATING TWIN-TABLE CARD DUEL</p>
+         <div class="cover-state">ROUND <b>${state.round}</b> · TIDE <b>${SLOT_NAMES[state.tideDir]}</b>
+           · SCORE <b>YOU ${state.player.score}–${state.enemy.score} FOE</b>
+           · <span class="timer ${coverTimer <= 10 ? 'urgent' : ''}">⏱ 0:${String(coverTimer).padStart(2, '0')}</span></div>
          <div class="cover-numbers"><span><b>4,096</b> HARBORS</span><span><b>288</b> CARDS</span>
          <span><b>36</b> CAPTAINS</span><span><b>72</b> RELICS</span></div></div>`
     : '';
@@ -296,7 +346,7 @@ export function battleHtml(ui) {
 
 function phaseText(state, ui) {
   if (ui.animating) return '◇ Enemy captain is playing… read the open hand.';
-  if (state.phase === 'draft') return '⟳ Twin draft: keep one, burn the mirror (+1 foe shield).';
+  if (state.phase === 'draft') return `⟳ Twin draft: same rank, opposite suits — keep one, burn the mirror (burn pile ${state.burnPile.length}, gone for good, +1 foe shield).`;
   if (state.phase === 'ended') return state.winner === 'player' ? '🏆 Harbor won!' : '☠ Harbor lost.';
   if (ui.selectedHand !== null) {
     const card = CARD_BY_UID[state.player.hand[ui.selectedHand]];
@@ -372,7 +422,7 @@ export function titleHtml(ui) {
           <div><b>72</b><span>relics</span></div>
         </div>
         <ol class="hero-rules">
-          <li><b>1 · Twin draft</b> — keep 1 of 2 mirror cards; the other burns, foe +1 shield.</li>
+          <li><b>1 · Twin draft</b> — keep 1 of 2 mirrors (same rank, opposite suits); the other burns into the burn pile for good, foe +1 shield.</li>
           <li><b>2 · Rotating table</b> — N/E/S/W slots turn 90° a round; tide arrow grants +2⚔.</li>
           <li><b>3 · Suit cycle</b> — ≋&gt;♨&gt;♧&gt;≫&gt;≋, combos pair/triple/sequence/twin-mirror.</li>
           <li><b>4 · Open enemy hand</b> — read every foe card and counter it.</li>
@@ -436,6 +486,12 @@ export function endHtml(ui, won) {
             <div class="hand-cards">${state.enemy.hand.slice(0, 5).map((uid) => cardHtml(uid, { size: 'foe' })).join('')}</div></div>
         </div>
         <p class="end-scope">Campaign: ${ui.cleared.size}/4,096 harbors · ${ui.relics.length}/72 relics · 🪙 ${ui.gold} gold · 288 cards · 36 captains</p>
+        <div class="end-strip">
+          <div>🔥 <b>Burn pile ${state.burnPile.length}</b> twins gone for good${state.burnedCard ? ` · last: ${escapeHtml(CARD_BY_UID[state.burnedCard].name)}` : ''}</div>
+          <div>▦ <b>Decks</b> you ${state.player.deck.length} deck / ${state.player.discard.length} discard · foe ${state.enemy.deck.length} / ${state.enemy.discard.length}</div>
+          <div>${state.weather.icon} <b>${escapeHtml(state.weather.name)}</b> — ${escapeHtml(state.weather.text)}</div>
+          <div>✦ <b>Combos</b> ${summary.combos} landed · best +${state.comboBest} · score ${summary.playerScore}–${summary.enemyScore}</div>
+        </div>
       </section>
       <aside class="end-side">
         ${captainPanelHtml(state, 'enemy', ui)}
@@ -453,7 +509,7 @@ export function helpHtml() {
       <h2>⟳ HOW TIDETURN PLAYS</h2>
       <div class="help-cols">
         <div><h3>The duel</h3>
-          <p>Each round: <b>twin draft</b> (keep 1 of 2, the mirror burns and shields the foe),
+          <p>Each round: <b>twin draft</b> (keep 1 of 2 mirrors — same rank, opposite suits; the other burns into the burn pile permanently and shields the foe),
           then play cards onto the <b>rotating compass table</b> N/E/S/W with your energy,
           then END TURN. The enemy captain plays from an <b>open hand</b> you can read.</p>
           <p>At resolve, each slot's card strikes through the opposing guard (+2 table rail).

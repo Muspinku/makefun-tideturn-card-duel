@@ -1,7 +1,7 @@
 // TIDETURN battle engine: twin draft, rotating compass table, suit cycle,
 // combos, status counters, captain abilities. Pure and deterministic so the
 // same code drives the browser game and the 1,000-game balance simulation.
-import { CARD_BY_UID, SUITS, buildDeck, suitBeats } from './cards.js';
+import { CARD_BY_UID, EPITHETS, SUITS, buildDeck, suitBeats } from './cards.js';
 import { PLAYER_CAPTAIN, captainByIndex, relicBonus, weatherByIndex } from './captains.js';
 import { harborByIndex, mulberry32 } from './harbors.js';
 
@@ -39,7 +39,7 @@ export function createBattle(options = {}) {
     table: [0, 1, 2, 3].map(() => ({ player: null, enemy: null })),
     player: makeSide(PLAYER_CAPTAIN, playerHull, playerDeck),
     enemy: makeSide(enemyCaptain, harbor.enemyHull + enemyCaptain.hullBonus, enemyDeck),
-    draftPair: [], burnedCard: null, log: [], logSeq: 0,
+    draftPair: [], burnedCard: null, burnPile: [], log: [], logSeq: 0,
     winner: null, lastEvents: [], turnTimer: 45, comboBest: 0,
     gold: options.gold ?? 0, totalDamage: 0,
   };
@@ -87,9 +87,47 @@ export function drawCards(state, sideName, count) {
   return drawn;
 }
 
+// The twin is a genuine mirror from the 288-card catalogue: same rank,
+// opposite suit (Tide<->Root, Ember<->Gale), same epithet when that exact
+// card is not already in the player's hand, on the table, or burned. If
+// the mirror sits in the player's deck or discard it is pulled out of
+// there, so the catalogue card can never exist twice in the player's
+// zones; if the exact epithet is unavailable, the next epithet of the
+// same rank and opposite suit mirrors instead.
+export function mirrorOf(state, uid) {
+  const card = CARD_BY_UID[uid];
+  const suitIndex = SUITS.findIndex((s) => s.id === card.suit);
+  const opposite = SUITS[(suitIndex + 2) % SUITS.length];
+  const ownEpithet = uid.split('-')[2];
+  const epithetOrder = [ownEpithet,
+    ...EPITHETS.map((e) => e.id).filter((id) => id !== ownEpithet)];
+  const locked = new Set([
+    ...state.player.hand,
+    ...state.burnPile,
+    ...state.table.map((cell) => cell.player).filter(Boolean),
+  ]);
+  for (const epithet of epithetOrder) {
+    const mirrorUid = `${opposite.id}-${card.rank}-${epithet}`;
+    if (locked.has(mirrorUid)) continue;
+    for (const zone of [state.player.deck, state.player.discard]) {
+      const at = zone.indexOf(mirrorUid);
+      if (at >= 0) zone.splice(at, 1);
+    }
+    return mirrorUid;
+  }
+  return null;
+}
+
 export function offerDraft(state) {
   const a = peekDraw(state, 'player');
-  const b = peekDraw(state, 'player');
+  if (!a) {
+    // Deck and discard both exhausted (burned twins never come back):
+    // no draft this round rather than a softlocked draft phase.
+    state.draftPair = [];
+    state.phase = 'play';
+    return state.draftPair;
+  }
+  const b = mirrorOf(state, a);
   state.draftPair = [a, b].filter(Boolean);
   state.phase = 'draft';
   return state.draftPair;
@@ -104,7 +142,9 @@ function peekDraw(state, sideName) {
   return side.deck.pop() ?? null;
 }
 
-// Twin draft: keep one, the mirror burns and shields the enemy.
+// Twin draft: keep one, the mirror burns and shields the enemy. The
+// burned twin goes to the burn pile and leaves the deck for good — it
+// never enters the discard, so a reshuffle can never draw it again.
 export function chooseDraft(state, pickIndex) {
   if (state.phase !== 'draft' || state.winner) return null;
   const kept = state.draftPair[pickIndex];
@@ -114,9 +154,10 @@ export function chooseDraft(state, pickIndex) {
   state.burnedCard = burned;
   if (burned) {
     state.enemy.shield += 1;
-    state.player.discard.push(burned);
-    addLog(state, `🔥 Twin draft: kept ${CARD_BY_UID[kept].name}; ` +
-      `${CARD_BY_UID[burned].name} burned → enemy +1 shield (now ${state.enemy.shield}).`);
+    state.burnPile.push(burned);
+    addLog(state, `🔥 Twin draft: kept ${CARD_BY_UID[kept].name}; mirror ` +
+      `${CARD_BY_UID[burned].name} burned → burn pile ${state.burnPile.length} ` +
+      `(gone for good, never reshuffled) → enemy +1 shield (now ${state.enemy.shield}).`);
   }
   state.draftPair = [];
   state.phase = 'play';
