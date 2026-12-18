@@ -140,14 +140,15 @@ export function cardArtSvg(card) {
   const moonY = 13 + ((seed >> 5) % 12);
   const kind = (seed >> 3) % 6;
   const scale = 0.94 + card.rank * 0.03;
-  const ridge = `<path d="M0 62 L18 ${44 + (seed % 8)} L34 58 L52 ${40 + ((seed >> 4) % 9)} L70 56 L88 ${42 + ((seed >> 6) % 8)} L104 56 L120 46 L120 84 L0 84 Z" fill="#0d3d4f" opacity="0.55"/>`;
+  const ridge = `<path d="M0 62 L18 ${44 + (seed % 8)} L34 58 L52 ${40 + ((seed >> 4) % 9)} L70 56 L88 ${42 + ((seed >> 6) % 8)} L104 56 L120 46 L120 84 L0 84 Z" fill="#0d3d4f" opacity="0.4"/>`;
   return `<svg class="card-scene" viewBox="0 0 120 84" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
     <defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="${suit.deep}"/><stop offset="0.5" stop-color="${suit.color}" stop-opacity="0.78"/>
-      <stop offset="1" stop-color="#0a2e3d"/></linearGradient></defs>
+      <stop offset="0" stop-color="${suit.color}" stop-opacity="0.62"/>
+      <stop offset="0.42" stop-color="${suit.color}" stop-opacity="0.98"/>
+      <stop offset="1" stop-color="${suit.deep}"/></linearGradient></defs>
     <rect width="120" height="84" fill="${suit.deep}"/>
     <rect width="120" height="84" fill="url(#${gid})"/>
-    <ellipse cx="60" cy="58" rx="52" ry="24" fill="${suit.color}" opacity="0.45"/>
+    <ellipse cx="60" cy="56" rx="54" ry="26" fill="${suit.color}" opacity="0.6"/>
     ${stars(seed, 4 + card.rank, '#fff3d6')}
     <circle cx="${moonX}" cy="${moonY}" r="${7 + (card.rank % 4)}" fill="#ffe9a8" opacity="0.95"/>
     <circle cx="${moonX - 3}" cy="${moonY - 2}" r="${6 + (card.rank % 4)}" fill="${suit.deep}" opacity="0.35"/>

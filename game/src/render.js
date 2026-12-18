@@ -261,7 +261,6 @@ export function burnMomentHtml(ui) {
   const burned = CARD_BY_UID[moment.burned];
   const suit = SUIT_BY_ID[burned.suit];
   return `<section class="burn-moment" aria-label="Twin burned">
-    <div class="burn-disc">${compassDiscSvg(state)}</div>
     <div class="burn-twins">
       <div class="burn-choice">
         ${cardHtml(moment.kept, { size: 'burn', keeping: true, ribbon: '✦ KEPT' })}
@@ -273,7 +272,7 @@ export function burnMomentHtml(ui) {
     </div>
     <p class="burn-caption">Its ash banks on the table
       (<b style="color:${suit.color}">${suit.glyph} ${suit.name} ash ${state.ash[burned.suit]}/${ASH_IGNITE} to ignite</b>)
-      — and the foe gains <b>+1⛨ shield</b>. Gone for good, never reshuffled.</p>
+      — foe <b>+1⛨ shield</b>, gone for good.</p>
   </section>`;
 }
 
@@ -360,7 +359,7 @@ export function battleHtml(ui) {
       </section>
       <aside class="rail right-rail">
         ${ashPanelHtml(state)}
-        ${logHtml(state, 8)}
+        ${logHtml(state, 4)}
         <section class="tools-panel"><h3>◎ CAPTAIN'S TOOLS</h3>
           <p>1-5 select · ←↑→↓ place W/N/S/E · Space end turn</p>
           <p>C captain · H help · M mute · P pause · draft ←/→</p>
@@ -502,7 +501,10 @@ export function endHtml(ui, won) {
         ${choices.map((r, i) => `<button type="button" class="relic-card" data-action="relic" data-index="${i}">
           ${relicArtSvg(r)}<b>${escapeHtml(r.name)}</b>
           <small>${escapeHtml(r.effectName)}</small></button>`).join('')}
-      </div></section>`
+      </div>
+      <p class="end-ash-line">🔥 <b>${summary.twinsBurned} twins burned</b> for good · ash ignited
+        <b>${summary.ashSpent}×</b> · ash left ${SUITS.map((suit) =>
+          `<span style="color:${suit.color}">${suit.glyph} ${suit.name} ${state.ash[suit.id]}</span>`).join(' · ')}</p></section>`
     : `<section class="end-ash">
         <h3>✦ THE PRICE OF THE TWINS</h3>
         <p>🔥 <b>${summary.twinsBurned} twins burned</b> for good · ash ignited

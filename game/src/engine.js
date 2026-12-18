@@ -44,7 +44,7 @@ export function createBattle(options = {}) {
     table: [0, 1, 2, 3].map(() => ({ player: null, enemy: null, ashFed: false })),
     // Ash left by burned twins, one counter per suit. The compass slot
     // bearing a suit's affinity rotates every round; playing that suit
-    // onto its ash slot spends one ash (see playCard).
+    // onto its ash slot spends ASH_IGNITE (2) ash (see playCard).
     ash: { tide: 0, ember: 0, root: 0, gale: 0 },
     ashSpent: 0,
     player: makeSide(PLAYER_CAPTAIN, playerHull, playerDeck),
@@ -363,8 +363,23 @@ function dealDamage(state, targetName, raw, events, source) {
 }
 
 // Resolve the whole rotating table, then tick status, then turn the tide.
+// Mirror-shatter pre-pass: a twin mirror breaks the shield the burned
+// twins fed the foe BEFORE any slot attack lands, measured against the
+// foe's shield at the start of the resolve — otherwise slot attacks and
+// pair/sequence combos erode that shield first and the shatter almost
+// never fires (9 times in 1,000 greedy games before this pre-pass).
 export function resolveRound(state) {
   const events = [];
+  for (const sideName of ['player', 'enemy']) {
+    const foeName = sideName === 'player' ? 'enemy' : 'player';
+    for (const combo of findCombos(state, sideName)) {
+      if (combo.id !== 'twin-mirror' || state[foeName].shield <= 0) continue;
+      const broken = Math.min(MIRROR_SHIELD_BREAK, state[foeName].shield);
+      state[foeName].shield -= broken;
+      events.push({ type: 'shatter', side: sideName, amount: broken });
+      addLog(state, `✦ TWIN MIRROR shatters ${broken} shield the burned twins fed, before the slots strike.`);
+    }
+  }
   for (let slot = 0; slot < 4; slot += 1) {
     for (const sideName of ['player', 'enemy']) {
       const uid = state.table[slot][sideName];
@@ -400,14 +415,8 @@ export function resolveRound(state) {
     const combos = findCombos(state, sideName);
     const foeName = sideName === 'player' ? 'enemy' : 'player';
     for (const combo of combos) {
-      // Ash chain step 3: a twin mirror shatters the shield your burned
-      // twins fed the foe, before its damage lands.
-      if (combo.id === 'twin-mirror' && state[foeName].shield > 0) {
-        const broken = Math.min(MIRROR_SHIELD_BREAK, state[foeName].shield);
-        state[foeName].shield -= broken;
-        events.push({ type: 'shatter', side: sideName, amount: broken });
-        addLog(state, `✦ TWIN MIRROR shatters ${broken} shield the burned twins fed.`);
-      }
+      // Ash chain step 3 already ran in the mirror-shatter pre-pass
+      // above; here the twin mirror's own damage lands.
       let damage = combo.damage;
       if (sideName === 'player') damage += relicBonus(state.relics, 'combo');
       if (state.weather.name === 'Golden Hour') damage += 1;

@@ -39,9 +39,9 @@ or wind), and clearing a harbor unlocks its neighbours on the chart.
    so the draft, the rotation, the card economy and captain timing all
    price each other.
 4. **Mirror** — a **twin mirror** combo (same rank in opposite slots,
-   +6 damage) first **shatters 2 of the shield your burned twins fed
-   the foe**. The price you paid can be clawed back, but only by
-   geometry.
+   +6 damage) **shatters 2 of the shield your burned twins fed the
+   foe** at the start of the resolve, before any slot attack lands.
+   The price you paid can be clawed back, but only by geometry.
 
 Around the chain: the foe's five cards are **face-up** with readable
 rank, cost, attack and guard, so every play is a counter you chose;
@@ -75,9 +75,9 @@ against the real captain AI across the whole 4,096-harbor chart. The
 greedy policy reads the ash chain both ways (draft value counts banked
 ash and the suit about to ignite; play value chases ignitions):
 
-- greedy policy: **497/1000 wins (49.7%)**, average **5.78 rounds**,
+- greedy policy: **498/1000 wins (49.8%)**, average **5.77 rounds**,
   0 softlocks, 0 crashes
-- random-legal policy: **0/1000 wins (0.0%)**, average 5.50 rounds,
+- random-legal policy: **0/1000 wins (0.0%)**, average 5.49 rounds,
   0 softlocks, 0 crashes
 
 Skill decides duels: reading the open hand, the tide arrow, combo

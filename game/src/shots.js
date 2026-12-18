@@ -121,9 +121,8 @@ export function shotUiState(shot, seed) {
   if (shot === 'cover') {
     const { state, burnMoment } = coverBattle(seed);
     return { ...base, screen: 'battle', battle: state, cover: true, burnMoment,
-      comboBanner: 'TWIN MIRROR +6',
       floaters: [
-        { text: '-7 foe hull', kind: 'hurt', x: 68, y: 19 },
+        { text: '-7 foe hull', kind: 'hurt', x: 70.8, y: 13 },
       ] };
   }
   if (shot === 'win' || shot === 'loss') {
