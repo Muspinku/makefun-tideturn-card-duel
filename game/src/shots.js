@@ -24,35 +24,48 @@ function playRounds(state, rng, rounds, stopBeforeResolve = false) {
   return state;
 }
 
-// Mid-battle at its richest: several rounds of log/status/combos behind it,
-// both hands full and readable, cards on the compass table, tide mid-turn.
+// The cover is the burn moment itself, frozen over a live mid-battle
+// table: three full rounds of ash/status/combos behind it, then the
+// round-4 twin draft is picked through the real engine and both captains
+// play their turns, so the kept twin glows and the burned twin flames
+// above real cards on the compass, both hands full and readable.
 export function coverBattle(seed) {
   let best = null;
   let bestScore = -Infinity;
-  for (let attempt = 0; attempt < 80; attempt += 1) {
+  for (let attempt = 0; attempt < 120; attempt += 1) {
     const harbor = harborByIndex(410 + attempt * 3);
     const state = createBattle({
       harbor, seed: 42000 + seed * 131 + attempt * 17,
       relics: [RELICS[3], RELICS[17], RELICS[29]],
     });
     const rng = mulberry32(seed * 104729 + attempt * 7 + 5);
-    playRounds(state, rng, 4, true);
+    playRounds(state, rng, 3);
+    if (state.winner || state.phase !== 'draft' || state.draftPair.length < 2) continue;
+    const pair = [...state.draftPair];
+    const pick = greedyDraftPick(state);
+    chooseDraft(state, pick);
+    greedyPlayerTurn(state, rng);
+    if (!state.winner) takeAiTurn(state, rng);
     if (state.winner) continue;
     const tableCards = state.table.reduce(
       (n, cell) => n + (cell.player ? 1 : 0) + (cell.enemy ? 1 : 0), 0);
+    const ashTotal = Object.values(state.ash).reduce((n, v) => n + v, 0);
     const status = state.player.burn + state.enemy.burn +
       state.player.poison + state.enemy.poison;
-    const score = tableCards * 12 + (state.player.hull - state.enemy.hull) +
-      status * 3 + state.player.comboCount * 4;
-    if (score > bestScore) { bestScore = score; best = state; }
+    const score = tableCards * 14 + ashTotal * 9 + status * 3 +
+      state.player.comboCount * 5 + (state.player.hull - state.enemy.hull) +
+      (state.table.some((c) => c.ashFed) ? 25 : 0);
+    if (score > bestScore) {
+      bestScore = score;
+      best = { state, burnMoment: { kept: pair[pick], burned: pair[1 - pick] } };
+    }
   }
-  const state = best;
+  const { state, burnMoment } = best;
   while (state.player.hand.length < 5) drawCards(state, 'player', 1);
   while (state.enemy.hand.length < 5) drawCards(state, 'enemy', 1);
   state.player.energy = Math.max(state.player.energy, 2);
-  state.player.score = Math.max(state.player.score, 150);
-  addLog(state, '✦ Twin mirror armed: same rank, opposite slots = +6 damage.');
-  return state;
+  addLog(state, '✦ Twin mirror armed: same rank, opposite slots = +6 and shatters fed shield.');
+  return { state, burnMoment };
 }
 
 export function finishedBattle(seed, wantWin) {
@@ -76,7 +89,7 @@ export function finishedBattle(seed, wantWin) {
       return { state, summary: battleSummary(state) };
     }
   }
-  const state = coverBattle(seed);
+  const { state } = coverBattle(seed);
   state.winner = wantWin ? 'player' : 'enemy';
   state.phase = 'ended';
   if (wantWin) state.enemy.hull = 0; else state.player.hull = 0;
@@ -92,11 +105,26 @@ export function shotUiState(shot, seed) {
     selectedHarbor: 410, muted: true, paused: false, help: false,
     animating: false, floaters: [], shake: false, timer: 37,
     cover: false, summary: null, relicChoices: [], freshUid: null,
+    burnMoment: null, comboBanner: null,
     shotMode: true,
   };
   if (shot === 'title') return base;
+  if (shot === 'draft') {
+    const state = createBattle({ harbor: harborByIndex(410), seed: 42000 + seed * 131,
+      relics: [RELICS[3], RELICS[17]] });
+    const rng = mulberry32(seed * 104729 + 5);
+    playRounds(state, rng, 2);
+    while (state.player.hand.length < 4) drawCards(state, 'player', 1);
+    while (state.enemy.hand.length < 5) drawCards(state, 'enemy', 1);
+    return { ...base, screen: 'battle', battle: state };
+  }
   if (shot === 'cover') {
-    return { ...base, screen: 'battle', battle: coverBattle(seed), cover: true };
+    const { state, burnMoment } = coverBattle(seed);
+    return { ...base, screen: 'battle', battle: state, cover: true, burnMoment,
+      comboBanner: 'TWIN MIRROR +6',
+      floaters: [
+        { text: '-7 foe hull', kind: 'hurt', x: 68, y: 19 },
+      ] };
   }
   if (shot === 'win' || shot === 'loss') {
     const { state, summary } = finishedBattle(seed, shot === 'win');

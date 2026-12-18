@@ -53,6 +53,7 @@ function freshUi() {
     selectedHarbor: 390, muted: false, paused: false, help: false,
     animating: false, floaters: [], shake: false, timer: 45,
     cover: false, summary: null, relicChoices: [], freshUid: null,
+    burnMoment: null, comboBanner: null,
     shotMode: false, rng: mulberry32((Date.now() % 2147483647) || 7),
   };
 }
@@ -85,6 +86,8 @@ function startBattle(harborIndex) {
   ui.selectedHand = null;
   ui.timer = 45;
   ui.floaters = [];
+  ui.burnMoment = null;
+  ui.comboBanner = null;
   ui.summary = null;
   sfx.playTurnSound();
   sfx.startMusic();
@@ -134,7 +137,11 @@ function afterResolve(events) {
     if (event.type === 'damage' && event.side === 'enemy') {
       float(`-${event.amount} foe hull`, 'hurt', 58, 30);
     }
-    if (event.type === 'combo') float(`✦ ${event.label} +${event.amount}`, 'combo', 42, 44);
+    if (event.type === 'combo') {
+      float(`✦ ${event.label} +${event.amount}`, 'combo', 42, 44);
+      ui.comboBanner = `${event.label} +${event.amount}`;
+    }
+    if (event.type === 'ash') float('✦ ASH IGNITED', 'combo', 46, 52);
     if (event.type === 'heal' && event.side === 'player') healed += event.amount;
   }
   if (hurt > 0) {
@@ -146,7 +153,7 @@ function afterResolve(events) {
   if (healed > 0) float(`+${healed} hull`, 'heal', 30, 70);
   if (events.some((e) => e.type === 'combo')) sfx.playComboSound();
   if (events.some((e) => e.type === 'burn')) sfx.playBurnSound();
-  setTimeout(() => { ui.floaters = []; if (!ui.battle?.winner) render(); }, 1600);
+  setTimeout(() => { ui.floaters = []; ui.comboBanner = null; if (!ui.battle?.winner) render(); }, 1600);
 }
 
 function endTurn() {
@@ -232,11 +239,19 @@ function dispatch(action, index) {
     }
     case 'draft': {
       if (!state || ui.animating) break;
+      const pair = [...state.draftPair];
       const kept = chooseDraft(state, Number(index));
       if (kept) {
         ui.freshUid = kept;
         ui.timer = 45;
+        // Freeze the burn over the live table for a breath: kept twin
+        // glowing, burned twin in flames, ash price labelled.
+        if (pair.length === 2) {
+          ui.burnMoment = { kept: pair[Number(index)], burned: pair[1 - Number(index)] };
+          setTimeout(() => { ui.burnMoment = null; render(); }, 1500);
+        }
         sfx.playDraftSound();
+        sfx.playBurnSound();
         setTimeout(() => { ui.freshUid = null; }, 600);
         render();
       }

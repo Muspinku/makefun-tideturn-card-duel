@@ -80,7 +80,7 @@ async function step(name, expression, wait = 500) {
   return value;
 }
 
-await step('title visible', `document.body.innerText.includes('4,096-HARBOR CHART')`);
+await step('title visible', `document.body.innerText.includes('THE HARBOR CHART')`);
 await step('click sail', `document.querySelector('[data-action="sail"]').click(), 'clicked'`, 800);
 await step('draft shown', `!!document.querySelector('.draft-panel')`);
 await step('draft pick via ArrowLeft key',

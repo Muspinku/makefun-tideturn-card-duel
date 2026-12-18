@@ -3,8 +3,8 @@
 // guard value, tide arrow, suit affinity, suit cycle and combo potential.
 import { CARD_BY_UID, suitBeats } from './cards.js';
 import {
-  effectiveAttack, effectiveGuard, findCombos, legalPlays, playCard,
-  slotSuit, useCaptainAbility,
+  ASH_IGNITE, effectiveAttack, effectiveGuard, findCombos, legalPlays,
+  playCard, slotSuit, useCaptainAbility,
 } from './engine.js';
 
 export function scorePlay(state, sideName, play) {
@@ -17,7 +17,11 @@ export function scorePlay(state, sideName, play) {
   score += effectiveGuard(state, sideName, play.uid) * 1.1;
   score += atk * 0.6;
   if (play.slot === state.tideDir) score += 4;
-  if (slotSuit(play.slot, state.tideDir) === card.suit) score += 3;
+  if (slotSuit(play.slot, state.tideDir) === card.suit) {
+    score += 3;
+    // Igniting banked ash is worth chasing: +2 attack and a faster captain.
+    if (sideName === 'player' && state.ash[card.suit] >= ASH_IGNITE) score += 5;
+  }
   if (foeUid && suitBeats(card.suit, CARD_BY_UID[foeUid].suit)) score += 3;
   if (card.ability === 'burn' || card.ability === 'poison') score += 3;
   if (card.ability === 'frost' || card.ability === 'pierce') score += 2.5;
@@ -75,9 +79,14 @@ export function takeAiTurn(state, rng) {
 export function greedyDraftPick(state) {
   const [a, b] = state.draftPair.map((uid) => CARD_BY_UID[uid]);
   if (!b) return 0;
-  const value = (c) => c.attack * 2 + c.guard - c.cost * 1.5 +
-    (c.ability === 'burn' || c.ability === 'poison' ? 2 : 0);
-  return value(a) >= value(b) ? 0 : 1;
+  // Draft value reads the ash chain both ways: keeping a suit you have
+  // ash banked for sets up an ignite; burning a suit one ash short of
+  // igniting arms the next copy — at the price of foe shield.
+  const value = (kept, burned) => kept.attack * 2 + kept.guard - kept.cost * 1.5 +
+    (kept.ability === 'burn' || kept.ability === 'poison' ? 2 : 0) +
+    Math.min(state.ash[kept.suit], ASH_IGNITE) * 0.9 +
+    (state.ash[burned.suit] === ASH_IGNITE - 1 ? 1.1 : 0);
+  return value(a, b) >= value(b, a) ? 0 : 1;
 }
 
 export function greedyPlayerTurn(state, rng) {

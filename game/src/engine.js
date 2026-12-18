@@ -9,6 +9,11 @@ export const SLOT_NAMES = ['North', 'East', 'South', 'West'];
 export const SLOT_GLYPHS = ['N', 'E', 'S', 'W'];
 export const START_HULL = 34;
 export const HAND_SIZE = 5;
+// Ash chain constants: a burned twin leaves ash of its suit on the table.
+export const ASH_CAP = 3;
+export const ASH_ATTACK = 2;
+export const ASH_IGNITE = 2; // ash of one suit needed to ignite
+export const MIRROR_SHIELD_BREAK = 2;
 
 export function slotSuit(slot, tideDir) {
   return SUITS[(slot + tideDir) % 4].id;
@@ -36,9 +41,14 @@ export function createBattle(options = {}) {
   const state = {
     harbor, weather, relics, seed, rng,
     round: 1, tideDir: harbor.tidePhase, phase: 'draft',
-    table: [0, 1, 2, 3].map(() => ({ player: null, enemy: null })),
+    table: [0, 1, 2, 3].map(() => ({ player: null, enemy: null, ashFed: false })),
+    // Ash left by burned twins, one counter per suit. The compass slot
+    // bearing a suit's affinity rotates every round; playing that suit
+    // onto its ash slot spends one ash (see playCard).
+    ash: { tide: 0, ember: 0, root: 0, gale: 0 },
+    ashSpent: 0,
     player: makeSide(PLAYER_CAPTAIN, playerHull, playerDeck),
-    enemy: makeSide(enemyCaptain, harbor.enemyHull + enemyCaptain.hullBonus, enemyDeck),
+    enemy: makeSide(enemyCaptain, harbor.enemyHull + enemyCaptain.hullBonus + 2, enemyDeck),
     draftPair: [], burnedCard: null, burnPile: [], log: [], logSeq: 0,
     winner: null, lastEvents: [], turnTimer: 45, comboBest: 0,
     gold: options.gold ?? 0, totalDamage: 0,
@@ -49,8 +59,8 @@ export function createBattle(options = {}) {
   offerDraft(state);
   addLog(state, `⚓ ${harbor.code} ${harbor.name} — ${enemyCaptain.fullName} ` +
     `(${enemyCaptain.sigil}) holds the table. Weather: ${weather.name}.`);
-  addLog(state, `⟳ Twin draft: keep one mirror card, the other burns and ` +
-    `feeds ${enemyCaptain.name} +1 shield.`);
+  addLog(state, `⟳ Twin draft: keep one mirror card, the other burns — ` +
+    `its ash arms the turning table, and ${enemyCaptain.name} gains +1 shield.`);
   return state;
 }
 
@@ -153,11 +163,15 @@ export function chooseDraft(state, pickIndex) {
   state.player.hand.push(kept);
   state.burnedCard = burned;
   if (burned) {
+    const burnedCard = CARD_BY_UID[burned];
     state.enemy.shield += 1;
     state.burnPile.push(burned);
+    // Ash chain step 1: the burned twin's suit leaves ash on the table.
+    state.ash[burnedCard.suit] = Math.min(ASH_CAP, state.ash[burnedCard.suit] + 1);
     addLog(state, `🔥 Twin draft: kept ${CARD_BY_UID[kept].name}; mirror ` +
-      `${CARD_BY_UID[burned].name} burned → burn pile ${state.burnPile.length} ` +
-      `(gone for good, never reshuffled) → enemy +1 shield (now ${state.enemy.shield}).`);
+      `${burnedCard.name} BURNED forever → burn pile ${state.burnPile.length}, ` +
+      `foe +1 shield (now ${state.enemy.shield}), and ${burnedCard.suit} ash ` +
+      `rises to ${state.ash[burnedCard.suit]} on the turning table.`);
   }
   state.draftPair = [];
   state.phase = 'play';
@@ -202,6 +216,23 @@ export function playCard(state, sideName, handIndex, slot) {
   state.table[slot][sideName] = uid;
   side.cardsPlayed += 1;
   const events = [{ type: 'play', side: sideName, uid, slot }];
+  // Ash chain step 2: the slot bearing your card's suit affinity is that
+  // suit's ash slot, and it rotates with the table. Playing the suit onto
+  // its own ash slot with ASH_IGNITE ash banked ignites it: the ash is
+  // spent for +2 attack this resolve, and your captain
+  // recharges a round sooner. Banking two ash of one suit means burning
+  // that suit twice — and shielding the foe twice — first.
+  if (sideName === 'player' && slotSuit(slot, state.tideDir) === card.suit &&
+      state.ash[card.suit] >= ASH_IGNITE) {
+    state.ash[card.suit] -= ASH_IGNITE;
+    state.ashSpent += 1;
+    state.table[slot].ashFed = true;
+    if (side.abilityCooldown > 0) side.abilityCooldown -= 1;
+    events.push({ type: 'ash', side: sideName, suit: card.suit, slot });
+    addLog(state, `✦ ASH-FED: ${card.name} lands on the ${card.suit} ash slot ` +
+      `→ +${ASH_ATTACK}⚔ and your captain recharges sooner ` +
+      `(${card.suit} ash left ${state.ash[card.suit]}).`);
+  }
   applyOnPlay(state, sideName, card, events);
   const affinity = slotSuit(slot, state.tideDir) === card.suit;
   const tideSlot = slot === state.tideDir;
@@ -259,6 +290,7 @@ export function effectiveAttack(state, sideName, uid, slot) {
       ['Glass Calm', 'Ember Squall', 'Gale Shear'].includes(state.weather.name)) atk += 1;
   if (state.weather.name === 'Blood Moon' && card.suit === 'ember') atk += 2;
   if (slotSuit(slot, state.tideDir) === card.suit) atk += 2;
+  if (sideName === 'player' && state.table[slot].ashFed) atk += ASH_ATTACK;
   if (slot === state.tideDir) {
     atk += 2 + (sideName === 'player' ? relicBonus(state.relics, 'tide') : 0);
     if (state.weather.name === 'King Tide') atk += 2;
@@ -368,6 +400,14 @@ export function resolveRound(state) {
     const combos = findCombos(state, sideName);
     const foeName = sideName === 'player' ? 'enemy' : 'player';
     for (const combo of combos) {
+      // Ash chain step 3: a twin mirror shatters the shield your burned
+      // twins fed the foe, before its damage lands.
+      if (combo.id === 'twin-mirror' && state[foeName].shield > 0) {
+        const broken = Math.min(MIRROR_SHIELD_BREAK, state[foeName].shield);
+        state[foeName].shield -= broken;
+        events.push({ type: 'shatter', side: sideName, amount: broken });
+        addLog(state, `✦ TWIN MIRROR shatters ${broken} shield the burned twins fed.`);
+      }
       let damage = combo.damage;
       if (sideName === 'player') damage += relicBonus(state.relics, 'combo');
       if (state.weather.name === 'Golden Hour') damage += 1;
@@ -425,6 +465,7 @@ function tickStatus(state, events) {
 
 function clearTable(state) {
   for (const cell of state.table) {
+    cell.ashFed = false;
     if (cell.player) state.player.discard.push(cell.player);
     if (cell.enemy) state.enemy.discard.push(cell.enemy);
     cell.player = null;
@@ -506,6 +547,7 @@ export function battleSummary(state) {
     playerHull: state.player.hull, enemyHull: state.enemy.hull,
     playerScore: state.player.score, enemyScore: state.enemy.score,
     combos: state.player.comboCount, bestCombo: state.comboBest,
+    twinsBurned: state.burnPile.length, ashSpent: state.ashSpent,
     damageDealt: state.player.damageDealt,
     cardsPlayed: state.player.cardsPlayed,
   };
